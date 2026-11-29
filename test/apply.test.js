@@ -164,7 +164,7 @@ test("apply: 周期性提醒按间隔触发，且文本恒定", async () => {
 		}
 		const at8 = await call(8);
 		assert.equal(at8.messages.length, 1, "step 8 应提醒一次");
-		assert.match(JSON.stringify(at8.messages[0].content), /步骤轨迹提醒/);
+		assert.match(JSON.stringify(at8.messages[0].content), /步骤轨迹 · 打点提醒/);
 		assert.match(JSON.stringify(at8.messages[0].content), new RegExp(PERIODIC_REMINDER_TEXT.slice(0, 6)));
 		for (let s = 9; s <= 15; s += 1) {
 			assert.equal((await call(s)).messages.length, 0, `step ${s} 不应提醒`);

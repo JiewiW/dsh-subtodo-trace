@@ -28,38 +28,72 @@ function mark(turn, step, label, next) {
 	};
 }
 
-test("buildTrace: 无打点时按机械事实弱分组，永不空白", () => {
+test("buildTrace: 每张卡是摘要，不再下发逐条 facts 明细", () => {
 	const records = [
 		fact(1, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" }),
 		fact(1, 2, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "grep" }),
-		fact(1, 5, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.WRITE, tool: "edit" }),
-		fact(1, 6, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.WRITE, tool: "edit" })
+		mark(1, 3, "读完代码", "改客户端")
 	];
 	const trace = buildTrace(records);
-	assert.ok(trace.groups.length >= 2, "read→write 切换应产生至少两个弱组");
-	assert.equal(trace.markCount, 0);
-	assert.equal(trace.stats.factCount, 4);
-	for (const group of trace.groups) {
-		assert.equal(group.source, "mechanical");
-		assert.ok(group.factCount > 0, "不应出现空组");
-	}
+	assert.equal(trace.groups.length, 1);
+	const card = trace.groups[0];
+	assert.equal(card.source, "mark");
+	assert.equal(card.label, "读完代码");
+	assert.equal(card.next, "改客户端");
+	assert.equal(card.stepText, "Step 1-2", "中间步骤折叠成 Step 范围占位");
+	assert.equal(card.facts, undefined, "不再下发 facts 明细");
+	assert.ok(typeof card.label === "string" && card.label.length > 0);
 });
 
-test("buildTrace: mark 开启强分组，label/next 权威", () => {
+test("buildTrace: mark 结算上一段，打点后的事实另起新段（不再被吞）", () => {
 	const records = [
 		fact(1, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" }),
-		mark(1, 2, "读完两半代码", "改客户端逻辑"),
+		mark(1, 2, "审计完成", "去改代码"),
 		fact(1, 3, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.WRITE, tool: "edit" }),
 		fact(1, 4, FACT_KIND.TOOL_RESULT, { ok: true })
 	];
 	const trace = buildTrace(records);
 	assert.equal(trace.groups.length, 2);
-	assert.equal(trace.groups[0].source, "mechanical");
-	assert.equal(trace.groups[1].source, "mark");
-	assert.equal(trace.groups[1].label, "读完两半代码");
-	assert.equal(trace.groups[1].next, "改客户端逻辑");
-	assert.equal(trace.groups[1].factCount, 2);
-	assert.equal(trace.currentPromise, "改客户端逻辑");
+	assert.equal(trace.groups[0].source, "mark");
+	assert.equal(trace.groups[0].label, "审计完成");
+	assert.equal(trace.groups[0].stepText, "Step 1", "mark 只结算它之前的事实");
+	assert.equal(trace.groups[1].source, "mechanical", "打点后的事实进入新的机械段");
+	assert.equal(trace.groups[1].stepText, "Step 3-4");
+});
+
+test("buildTrace: 机械段只给 Step 占位，不伪造语义摘要", () => {
+	const records = [
+		fact(1, 1, FACT_KIND.ASSISTANT, { summary: "我先查一下上次的记录，再对比本机现状" }),
+		fact(1, 2, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" })
+	];
+	const trace = buildTrace(records);
+	assert.equal(trace.groups.length, 1);
+	const card = trace.groups[0];
+	assert.equal(card.source, "mechanical");
+	assert.equal(card.label, "Step 1-2", "未打点段只有 Step 范围占位");
+	assert.equal(card.summary, undefined, "不再下发语义摘要字段");
+});
+
+test("buildTrace: 工具类别切换不再切段", () => {
+	const records = [
+		fact(1, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" }),
+		fact(1, 3, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.WRITE, tool: "edit" }),
+		fact(1, 8, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.VERIFY, tool: "bash" })
+	];
+	const trace = buildTrace(records);
+	assert.equal(trace.groups.length, 1, "read→write→verify 属于同一段");
+	assert.equal(trace.groups[0].label, "Step 1-8");
+});
+
+test("buildTrace: 只有 turn/end 边界切段，每段都是 Step 占位", () => {
+	const records = [
+		fact(1, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" }),
+		fact(1, 2, FACT_KIND.TURN_END),
+		fact(2, 3, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" })
+	];
+	const trace = buildTrace(records);
+	assert.equal(trace.groups.length, 2, "turn 边界切成两段");
+	assert.ok(trace.groups.every((g) => /^Step \d/.test(g.label)), "每段都是 Step 占位");
 });
 
 test("buildTrace: 当前承诺取最后一个 mark 的 next", () => {
@@ -71,17 +105,6 @@ test("buildTrace: 当前承诺取最后一个 mark 的 next", () => {
 	const trace = buildTrace(records);
 	assert.equal(trace.currentPromise, "next-B");
 	assert.equal(trace.markCount, 2);
-});
-
-test("buildTrace: turn/end 触发新的弱组，不产生空组", () => {
-	const records = [
-		fact(1, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" }),
-		fact(1, 2, FACT_KIND.TURN_END),
-		fact(2, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" })
-	];
-	const trace = buildTrace(records);
-	assert.ok(trace.groups.length >= 2);
-	assert.ok(trace.groups.every((g) => g.factCount > 0));
 });
 
 test("buildTrace: 空账本返回空骨架", () => {
