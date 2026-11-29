@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.1
+
+- **修复内核漏发 turn/end 时的跨 turn 卡**：上版只靠 `turn/end` 边界切段，但实测内核可能漏发某个 turn 的结束事件（本次是 turn 3 无边界记录），导致相邻 turn 的 facts 被并进同一段，侧栏仍显示「turn 3-4」。现改为在 facts 的 turn 值变化时直接切段，`turn/end` 保留作兜底，双保险；新增对应回归测试。所有卡片 turn 归属恢复纯单 turn。
+
 ## v0.3.0
 
 - **修复跨 turn 周期性提醒停摆**：提醒基线从「按会话存单个 step」改为「按 (会话, turn) 存 `{turn, step}`」，turn 变化或 step 回退即从新 turn 的 step 1 重新计步。此前 turn 1 末的高 step 会成为永久基线，导致 turn 2 起 `step - baseline >= interval` 恒为假，提醒彻底静默。新增跨 turn 回归测试。

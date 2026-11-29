@@ -116,6 +116,26 @@ test("buildTrace: turn-end 归入上一回合，跨 turn 段不被统计成 turn
 		"任何卡都不应再出现 turnFrom≠turnTo 的跨 turn 段");
 });
 
+test("buildTrace: 内核漏发 turn/end 时仍按 facts 的 turn 变化切段", () => {
+	// 复现真实账本：turn3 没有 turn-end 记录，turn3/turn4 的 facts 相邻。
+	const records = [
+		mark(2, 30, "turn2 收尾", "进 turn3"),
+		fact(3, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.VERIFY, tool: "bash" }),
+		fact(3, 2, FACT_KIND.ASSISTANT),
+		// 注意：此处没有 turn=3 的 turn-end（内核漏发）
+		fact(4, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.WRITE, tool: "edit" }),
+		fact(4, 2, FACT_KIND.ASSISTANT),
+		mark(4, 3, "版本更新完成", "发版")
+	];
+	const trace = buildTrace(records);
+	const last = trace.groups.at(-1);
+	assert.equal(last.source, "mark");
+	assert.equal(last.turnFrom, 4, "turn4 的卡 turnFrom 应为 4，不能被 turn3 facts 拉成 3");
+	assert.equal(last.turnTo, 4, "turn4 的卡 turnTo 应为 4");
+	assert.ok(trace.groups.every((g) => g.turnFrom == null || g.turnFrom === g.turnTo),
+		"任何卡都不应出现 turnFrom≠turnTo 的跨 turn 段");
+});
+
 test("buildTrace: 当前承诺取最后一个 mark 的 next", () => {
 	const records = [
 		mark(1, 1, "A", "next-A"),
