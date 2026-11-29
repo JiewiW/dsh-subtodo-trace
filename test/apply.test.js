@@ -156,7 +156,7 @@ test("apply: 周期性提醒按间隔触发，且文本恒定", async () => {
 		const preStep = listeners.get("agent/pre-step")[0];
 		const session = { id: "periodic-session", append() {} };
 		const decision = { kind: "enter", messages: [] };
-		const call = (step) => preStep({ agent: { session }, step }, async () => decision);
+		const call = (step, turn = 1) => preStep({ agent: { session }, turn, step }, async () => decision);
 
 		// 默认间隔 8：step=1..7 不触发，step=8 触发一次，step=9..15 不触发，step=16 再触发。
 		for (let s = 1; s <= 7; s += 1) {
@@ -170,6 +170,41 @@ test("apply: 周期性提醒按间隔触发，且文本恒定", async () => {
 			assert.equal((await call(s)).messages.length, 0, `step ${s} 不应提醒`);
 		}
 		assert.equal((await call(16)).messages.length, 1, "step 16 应再提醒一次");
+	} finally {
+		cleanup(roots);
+	}
+});
+
+test("apply: 跨 turn 后按新 turn 的 step 重新计步（回归：turn2 起停注入）", async () => {
+	const roots = tempRoots();
+	try {
+		const { ctx, listeners } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		apply(ctx, roots);
+		const preStep = listeners.get("agent/pre-step")[0];
+		const session = { id: "cross-turn-session", append() {} };
+		const decision = { kind: "enter", messages: [] };
+		const call = (turn, step) => preStep({ agent: { session }, turn, step }, async () => decision);
+
+		// turn1：跑到 step 40，按间隔 8 多次提醒，基线被推到 40。
+		let remindersTurn1 = 0;
+		for (let s = 1; s <= 40; s += 1) {
+			if ((await call(1, s)).messages.length > 0) remindersTurn1 += 1;
+		}
+		assert.equal(remindersTurn1, 5, "turn1 step 8/16/24/32/40 应各提醒一次");
+
+		// turn2：step 从 1 重数。旧实现基线停在 40，step 1..8 恒 <40+8 全部静默。
+		for (let s = 1; s <= 7; s += 1) {
+			assert.equal((await call(2, s)).messages.length, 0, `turn2 step ${s} 不应提醒`);
+		}
+		assert.equal((await call(2, 8)).messages.length, 1, "turn2 step 8 应重新提醒（关键回归点）");
+		for (let s = 9; s <= 15; s += 1) {
+			assert.equal((await call(2, s)).messages.length, 0, `turn2 step ${s} 不应提醒`);
+		}
+		assert.equal((await call(2, 16)).messages.length, 1, "turn2 step 16 应再提醒一次");
+
+		// turn3：再次重置，step 1 不触发、step 8 触发。
+		assert.equal((await call(3, 1)).messages.length, 0, "turn3 step 1 不应提醒");
+		assert.equal((await call(3, 8)).messages.length, 1, "turn3 step 8 应提醒");
 	} finally {
 		cleanup(roots);
 	}

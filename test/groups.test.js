@@ -96,6 +96,26 @@ test("buildTrace: 只有 turn/end 边界切段，每段都是 Step 占位", () =
 	assert.ok(trace.groups.every((g) => /^Step \d/.test(g.label)), "每段都是 Step 占位");
 });
 
+test("buildTrace: turn-end 归入上一回合，跨 turn 段不被统计成 turnFrom-turnTo", () => {
+	// 复现侧栏「turn 1-2」误显示：turn2 的 mark 结算的那段里混进了 turn1 的 turn-end。
+	const records = [
+		fact(1, 20, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "read" }),
+		mark(1, 21, "turn1 收尾", "进入 turn2"),
+		fact(1, 22, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.READ, tool: "grep" }),
+		fact(1, 23, FACT_KIND.TURN_END), // turn=1 的边界信号
+		fact(2, 1, FACT_KIND.TOOL_CALL, { category: TOOL_CATEGORY.VERIFY, tool: "bash" }),
+		fact(2, 2, FACT_KIND.ASSISTANT),
+		mark(2, 3, "三处修改完成", "收尾")
+	];
+	const trace = buildTrace(records);
+	const last = trace.groups.at(-1);
+	assert.equal(last.source, "mark");
+	assert.equal(last.turnFrom, 2, "turn2 的卡 turnFrom 应为 2，不能被 turn1 的 turn-end 拉成 1");
+	assert.equal(last.turnTo, 2, "turn2 的卡 turnTo 应为 2");
+	assert.ok(trace.groups.every((g) => g.turnFrom == null || g.turnFrom === g.turnTo),
+		"任何卡都不应再出现 turnFrom≠turnTo 的跨 turn 段");
+});
+
 test("buildTrace: 当前承诺取最后一个 mark 的 next", () => {
 	const records = [
 		mark(1, 1, "A", "next-A"),
