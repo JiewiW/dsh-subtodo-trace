@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.0
+
+- **档位判定改为"连续忽略提醒次数"**：原实现按"距上次打点的间隔倍数"（1/2/3 倍）决定 L1/L2/L3，但打点勤的模型（如平均每 11 步打点一次）比值永远在 1.0 左右，L2/L3 几乎不可能触发。现改为：每次提醒到期仍无打点即累计一次忽略，发出本条前已忽略 0/1/≥2 条分别注入 L1/L2/L3；连续忽略 ≥2 次时施加 tools.restrict 强制（开启 enableForceMark 时）。打点成功或跨 turn 归零。
+- **修复 `lastReminder=null` 基线 bug**：`subtodo_mark` 成功时原先把 `lastReminder` 置 null，下一次 pre-step 会误判为新 turn、把提醒基线归零，导致打点后紧接着 step 11/12、23/24 连发提醒。现改为推进到当前 (turn,step) 并同步归零 ignoredCount。
+- 配套更新 L2/L3 常量注释与设置项 hint 口径；新增状态机回归测试（档位升级、打点重置、跨 turn 重置）。
+
 ## v0.5.0
 
 - **周期性提醒默认间隔由 8 步改为 10 步**（`DEFAULT_SETTINGS.reminderEveryNSteps`）。
