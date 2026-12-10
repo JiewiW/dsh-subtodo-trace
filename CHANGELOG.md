@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布（working tree，语义 0.7.0）
+## v0.7.0
 
 - **强制打点改为纯提示层，彻底移除 `tools.restrict`**：原 L3 强制档通过 `tools.restrict({allow:['subtodo_mark']})` 把工具集收窄为仅 `subtodo_mark`，实测三个副作用——① 破坏 prompt 前缀缓存（工具列表变更触发系统提示重注入）；② compaction 失败时 disposer 不释放，工具被永久卡死；③ 与 billion-context 的同类 restrict 相交成死锁。现改为：L3 本身就是一条恒定强指令文本（不嵌动态步数，尾部 KV 可复用），明确要求模型立即打点、不得用其他工具或纯文本继续推进；`pinnedTurn` 退化为纯状态标记（仅用于跨 turn 基线重置），不再隐藏任何工具。`enableForceMark` 设置名保留（兼容既有配置），注释与 hint 改为提示层语义。
 - 配套：`lib/constants.js` 的 L3 文案/设置 hint 改为提示层口径；`test/apply.test.js` 两处用例由"测 restrict 调用"改为"验证 L3 强指令注入 + 全程零工具收窄 + 打点归零 + 跨 turn 重置"。全量测试 38/38 通过；3099 独立实例 combo 3 片 `node --check` 通过、页面无 `Failed to load plugins`。
