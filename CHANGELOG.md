@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0
+
+- **周期性提醒默认间隔由 8 步改为 10 步**（`DEFAULT_SETTINGS.reminderEveryNSteps`）。
+- **新增三级递进提醒**：距上次打点达到 1/2/3 倍间隔时，分别注入「建议 / 加强 / 强制」三种文案（新增 `PERIODIC_REMINDER_TEXT_L2`、`PERIODIC_REMINDER_TEXT_L3`）。每档文案固定，不随步数拼接，保住 prompt 尾部 KV 缓存。
+- **新增强制打点状态机**：按会话记录 `lastMark`、`lastReminder`、`pinnedTurn`，三者均带 `(turn, step)`；turn 变化或 step 回退即从新 turn 重新计数，杜绝跨 turn 串味。距上次打点达到 3 倍间隔（连续忽略两次提醒）时，仿 billion-context 的 force-compress，用 `agent.ctx.get('tools').restrict({ allow: ['subtodo_mark'] })` 把本回合可用工具收窄为仅 `subtodo_mark`，直到打点成功；返回 disposer 存于 `forceReleases`，打点成功后释放，新 turn 首步清理残留（不依赖 idle，防 stop/hard kill 卡死）。若宿主不支持 `tools.restrict`，自动降级为纯提醒。
+- **新增设置项 `enableForceMark`**（默认 `true`）：可在设置页关闭强制打点，仅保留递进提醒。
+- 验证：全量测试 35/35 通过（新增三级提醒、3 倍触发 restrict、打点释放、跨 turn 清残留与重新计步等用例）；独立 profile 3099 端口启动验证通过，插件正常加载、无 `Failed to load plugins`。
+
 ## v0.4.1
 
 - **修复侧栏白底白字（浅色主题下文字与底色同色）**：根因是主题色层把 `--dsw-alias-brand-primary` 当成蓝色强调色使用。该 token 实际是「品牌反差色 / 主按钮填充色」——浅色主题为近黑 `rgb(15,17,21)`、深色主题为近白 `rgb(249,250,251)`。插件在浅色主题下把它当填充底色，再配手写 `#fff` 文字，形成白底白字；同类问题还出现在保存按钮（`#fff` 硬编码）。

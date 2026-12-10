@@ -4,7 +4,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply } from "../lib/index.js";
-import { API, TOOL_INTRO_CONTEXT, PERIODIC_REMINDER_TEXT } from "../lib/constants.js";
+import {
+	API,
+	TOOL_INTRO_CONTEXT,
+	PERIODIC_REMINDER_TEXT,
+	PERIODIC_REMINDER_TEXT_L2,
+	PERIODIC_REMINDER_TEXT_L3,
+	DEFAULT_SETTINGS
+} from "../lib/constants.js";
 
 /** 构造一个记录注册的 mock cordis ctx；ledgerRoot/settingsRoot 由测试注入临时目录。 */
 function makeCtx(ledgerRoot, settingsRoot) {
@@ -12,6 +19,17 @@ function makeCtx(ledgerRoot, settingsRoot) {
 	const tools = new Map();
 	const routes = new Map();
 	const contexts = new Map();
+	const restrictCalls = [];
+	const releaseFlags = [];
+	// 模拟 agent 级 tools 服务：restrict 返回一个 disposer，并记录调用参数。
+	const agentTools = {
+		restrict(spec) {
+			restrictCalls.push(spec);
+			const flag = { released: false };
+			releaseFlags.push(flag);
+			return () => { flag.released = true; };
+		}
+	};
 	const ctx = {
 		webServer: { register(def) { routes.set(def.path, def); } },
 		tools: { register(def) { tools.set(def.name, def); } },
@@ -33,7 +51,14 @@ function makeCtx(ledgerRoot, settingsRoot) {
 			});
 		}
 	};
-	const state = { ctx, listeners, tools, routes, contexts, root: ledgerRoot, settingsRoot };
+	const state = {
+		ctx, listeners, tools, routes, contexts, restrictCalls, releaseFlags, agentTools,
+		root: ledgerRoot, settingsRoot,
+		// 构造一个带 agent.ctx.get('tools') 的 payload.agent，供强制打点走真实 restrict 路径。
+		agent(session) {
+			return { session, ctx: { get: (name) => (name === "tools" ? agentTools : undefined) } };
+		}
+	};
 	return state;
 }
 
@@ -83,7 +108,7 @@ test("apply: 注册工具、三路由与开头工具说明 context 段", async (
 test("apply: session/event 落机械事实，subtodo_mark 落打点，路由可读", async () => {
 	const roots = tempRoots();
 	try {
-		const { ctx, tools, routes } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		const { ctx, tools, routes, agent } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
 		apply(ctx, roots);
 		const session = { id: "smoke-session", append() {} };
 
@@ -101,7 +126,7 @@ test("apply: session/event 落机械事实，subtodo_mark 落打点，路由可�
 		const tool = tools.get("subtodo_mark");
 		const result = await tool.execute(
 			{ label: "读完代码", next: "改客户端" },
-			{ agent: { session } }
+			{ agent: agent(session) }
 		);
 		assert.equal(result.marked, true);
 		assert.equal(result.step, 1);
@@ -126,16 +151,17 @@ test("apply: session/event 落机械事实，subtodo_mark 落打点，路由可�
 test("apply: pre-step 注入 next 承诺一次后即删", async () => {
 	const roots = tempRoots();
 	try {
-		const { ctx, tools, listeners } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		const { ctx, tools, listeners, agent } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
 		apply(ctx, roots);
 		const session = { id: "promise-session", append() {} };
+		const a = agent(session);
 		const tool = tools.get("subtodo_mark");
-		await tool.execute({ label: "A", next: "承诺 X" }, { agent: { session } });
+		await tool.execute({ label: "A", next: "承诺 X" }, { agent: a });
 		await settle();
 
 		const preStep = listeners.get("agent/pre-step")[0];
 		const baseDecision = { kind: "enter", messages: [] };
-		const payload = { agent: { session }, step: 1 };
+		const payload = { agent: a, step: 1 };
 
 		const first = await preStep(payload, async () => baseDecision);
 		assert.equal(first.messages.length, 1, "第一次应注入承诺");
@@ -148,28 +174,91 @@ test("apply: pre-step 注入 next 承诺一次后即删", async () => {
 	}
 });
 
-test("apply: 周期性提醒按间隔触发，且文本恒定", async () => {
+test("apply: 三级提醒随未打点步数升级（L1→L2→L3），默认间隔 10", async () => {
 	const roots = tempRoots();
 	try {
-		const { ctx, listeners } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		assert.equal(DEFAULT_SETTINGS.reminderEveryNSteps, 10, "默认间隔应为 10");
+		const { ctx, listeners, agent } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
 		apply(ctx, roots);
 		const preStep = listeners.get("agent/pre-step")[0];
 		const session = { id: "periodic-session", append() {} };
+		const a = agent(session);
 		const decision = { kind: "enter", messages: [] };
-		const call = (step, turn = 1) => preStep({ agent: { session }, turn, step }, async () => decision);
+		const call = (step, turn = 1) => preStep({ agent: a, turn, step }, async () => decision);
 
-		// 默认间隔 8：step=1..7 不触发，step=8 触发一次，step=9..15 不触发，step=16 再触发。
-		for (let s = 1; s <= 7; s += 1) {
+		// 默认间隔 10：step 1..9 不触发，step 10 触发 L1。
+		for (let s = 1; s <= 9; s += 1) {
 			assert.equal((await call(s)).messages.length, 0, `step ${s} 不应提醒`);
 		}
-		const at8 = await call(8);
-		assert.equal(at8.messages.length, 1, "step 8 应提醒一次");
-		assert.match(JSON.stringify(at8.messages[0].content), /步骤轨迹 · 打点提醒/);
-		assert.match(JSON.stringify(at8.messages[0].content), new RegExp(PERIODIC_REMINDER_TEXT.slice(0, 6)));
-		for (let s = 9; s <= 15; s += 1) {
+		const at10 = await call(10);
+		assert.equal(at10.messages.length, 1, "step 10 应提醒一次");
+		assert.match(JSON.stringify(at10.messages[0].content), /步骤轨迹 · 打点提醒】/, "L1 用建议语气");
+		assert.ok(JSON.stringify(at10.messages[0].content).includes(PERIODIC_REMINDER_TEXT.slice(0, 8)));
+
+		for (let s = 11; s <= 19; s += 1) {
 			assert.equal((await call(s)).messages.length, 0, `step ${s} 不应提醒`);
 		}
-		assert.equal((await call(16)).messages.length, 1, "step 16 应再提醒一次");
+		const at20 = await call(20);
+		assert.equal(at20.messages.length, 1, "step 20 应提醒一次");
+		assert.match(JSON.stringify(at20.messages[0].content), /加强/, "2 倍间隔用 L2 加强语气");
+
+		for (let s = 21; s <= 29; s += 1) {
+			assert.equal((await call(s)).messages.length, 0, `step ${s} 不应提醒`);
+		}
+		const at30 = await call(30);
+		assert.equal(at30.messages.length, 1, "step 30 应提醒一次");
+		assert.match(JSON.stringify(at30.messages[0].content), /强制打点/, "3 倍间隔用 L3 强制语气");
+	} finally {
+		cleanup(roots);
+	}
+});
+
+test("apply: 3 倍间隔触发 tools.restrict 强制，打点成功后释放且同 turn 不重复", async () => {
+	const roots = tempRoots();
+	try {
+		const { ctx, listeners, tools, agent, restrictCalls, releaseFlags } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		apply(ctx, roots);
+		const preStep = listeners.get("agent/pre-step")[0];
+		const session = { id: "force-session", append() {} };
+		const a = agent(session);
+		const decision = { kind: "enter", messages: [] };
+		const call = (step, turn = 1) => preStep({ agent: a, turn, step }, async () => decision);
+
+		for (let s = 1; s <= 29; s += 1) await call(s);
+		assert.equal(restrictCalls.length, 0, "step 30 之前不应强制");
+		await call(30);
+		assert.equal(restrictCalls.length, 1, "step 30（3 倍间隔）应触发一次强制");
+		assert.deepEqual(restrictCalls[0], { allow: ["subtodo_mark"] }, "工具集应收窄为仅 subtodo_mark");
+
+		// 同一 turn 后续步骤不重复施加。
+		await call(31);
+		assert.equal(restrictCalls.length, 1, "同 turn 内不应重复强制");
+
+		// 打点成功 → 立即释放 restrict。
+		const tool = tools.get("subtodo_mark");
+		await tool.execute({ label: "强制打点测试", next: "恢复常规工作" }, { agent: a });
+		assert.equal(releaseFlags[0].released, true, "打点成功应释放工具收窄");
+	} finally {
+		cleanup(roots);
+	}
+});
+
+test("apply: 新 turn 清理上一 turn 残留的强制（回归：user stop 不发 idle）", async () => {
+	const roots = tempRoots();
+	try {
+		const { ctx, listeners, agent, releaseFlags } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		apply(ctx, roots);
+		const preStep = listeners.get("agent/pre-step")[0];
+		const session = { id: "cross-turn-force", append() {} };
+		const a = agent(session);
+		const decision = { kind: "enter", messages: [] };
+		const call = (turn, step) => preStep({ agent: a, turn, step }, async () => decision);
+
+		for (let s = 1; s <= 30; s += 1) await call(1, s);
+		assert.equal(releaseFlags.length, 1, "turn1 step30 应施加一次强制");
+		// 新 turn 首步（step 1）：turn 变化 → 清残留，不把强制带进新 turn。
+		await call(2, 1);
+		assert.equal(releaseFlags[0].released, true, "新 turn 首步应释放上一 turn 的残留强制");
 	} finally {
 		cleanup(roots);
 	}
@@ -178,39 +267,36 @@ test("apply: 周期性提醒按间隔触发，且文本恒定", async () => {
 test("apply: 跨 turn 后按新 turn 的 step 重新计步（回归：turn2 起停注入）", async () => {
 	const roots = tempRoots();
 	try {
-		const { ctx, listeners } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		const { ctx, listeners, agent } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
 		apply(ctx, roots);
 		const preStep = listeners.get("agent/pre-step")[0];
 		const session = { id: "cross-turn-session", append() {} };
+		const a = agent(session);
 		const decision = { kind: "enter", messages: [] };
-		const call = (turn, step) => preStep({ agent: { session }, turn, step }, async () => decision);
+		const call = (turn, step) => preStep({ agent: a, turn, step }, async () => decision);
 
-		// turn1：跑到 step 40，按间隔 8 多次提醒，基线被推到 40。
+		// turn1：跑到 step 40，按间隔 10 在 step 10/20/30/40 各提醒一次。
 		let remindersTurn1 = 0;
 		for (let s = 1; s <= 40; s += 1) {
 			if ((await call(1, s)).messages.length > 0) remindersTurn1 += 1;
 		}
-		assert.equal(remindersTurn1, 5, "turn1 step 8/16/24/32/40 应各提醒一次");
+		assert.equal(remindersTurn1, 4, "turn1 step 10/20/30/40 应各提醒一次");
 
-		// turn2：step 从 1 重数。旧实现基线停在 40，step 1..8 恒 <40+8 全部静默。
-		for (let s = 1; s <= 7; s += 1) {
+		// turn2：step 从 1 重数。旧实现基线停在 40，会让后续 turn 静默。
+		for (let s = 1; s <= 9; s += 1) {
 			assert.equal((await call(2, s)).messages.length, 0, `turn2 step ${s} 不应提醒`);
 		}
-		assert.equal((await call(2, 8)).messages.length, 1, "turn2 step 8 应重新提醒（关键回归点）");
-		for (let s = 9; s <= 15; s += 1) {
-			assert.equal((await call(2, s)).messages.length, 0, `turn2 step ${s} 不应提醒`);
-		}
-		assert.equal((await call(2, 16)).messages.length, 1, "turn2 step 16 应再提醒一次");
+		assert.equal((await call(2, 10)).messages.length, 1, "turn2 step 10 应重新提醒（关键回归点）");
 
-		// turn3：再次重置，step 1 不触发、step 8 触发。
+		// turn3：再次重置。
 		assert.equal((await call(3, 1)).messages.length, 0, "turn3 step 1 不应提醒");
-		assert.equal((await call(3, 8)).messages.length, 1, "turn3 step 8 应提醒");
+		assert.equal((await call(3, 10)).messages.length, 1, "turn3 step 10 应提醒");
 	} finally {
 		cleanup(roots);
 	}
 });
 
-test("apply: 设置路由 GET/POST 生效并持久化", async () => {
+test("apply: 设置路由 GET/POST 生效并持久化（含强制开关）", async () => {
 	const roots = tempRoots();
 	try {
 		const { ctx, routes } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
@@ -223,10 +309,12 @@ test("apply: 设置路由 GET/POST 生效并持久化", async () => {
 		const body = JSON.parse(getRes.body);
 		assert.equal(body.ok, true);
 		assert.equal(body.settings.enablePeriodicReminder, true);
+		assert.equal(body.settings.enableForceMark, true, "强制打点默认开启");
 		assert.ok(body.schema && body.schema.reminderEveryNSteps);
+		assert.ok(body.schema && body.schema.enableForceMark);
 
 		// 用可读流模拟 POST body。
-		const payload = JSON.stringify({ settings: { enableToolIntro: false, reminderEveryNSteps: 5 } });
+		const payload = JSON.stringify({ settings: { enableToolIntro: false, reminderEveryNSteps: 5, enableForceMark: false } });
 		const req = {
 			method: "POST",
 			url: API.SETTINGS,
@@ -241,6 +329,7 @@ test("apply: 设置路由 GET/POST 生效并持久化", async () => {
 		const post = JSON.parse(postRes.body);
 		assert.equal(post.settings.enableToolIntro, false);
 		assert.equal(post.settings.reminderEveryNSteps, 5);
+		assert.equal(post.settings.enableForceMark, false);
 		assert.equal(post.saved, true);
 	} finally {
 		cleanup(roots);
