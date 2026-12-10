@@ -1,8 +1,13 @@
 # Changelog
 
+## 未发布（working tree，语义 0.7.0）
+
+- **强制打点改为纯提示层，彻底移除 `tools.restrict`**：原 L3 强制档通过 `tools.restrict({allow:['subtodo_mark']})` 把工具集收窄为仅 `subtodo_mark`，实测三个副作用——① 破坏 prompt 前缀缓存（工具列表变更触发系统提示重注入）；② compaction 失败时 disposer 不释放，工具被永久卡死；③ 与 billion-context 的同类 restrict 相交成死锁。现改为：L3 本身就是一条恒定强指令文本（不嵌动态步数，尾部 KV 可复用），明确要求模型立即打点、不得用其他工具或纯文本继续推进；`pinnedTurn` 退化为纯状态标记（仅用于跨 turn 基线重置），不再隐藏任何工具。`enableForceMark` 设置名保留（兼容既有配置），注释与 hint 改为提示层语义。
+- 配套：`lib/constants.js` 的 L3 文案/设置 hint 改为提示层口径；`test/apply.test.js` 两处用例由"测 restrict 调用"改为"验证 L3 强指令注入 + 全程零工具收窄 + 打点归零 + 跨 turn 重置"。全量测试 38/38 通过；3099 独立实例 combo 3 片 `node --check` 通过、页面无 `Failed to load plugins`。
+
 ## v0.6.0
 
-- **档位判定改为"连续忽略提醒次数"**：原实现按"距上次打点的间隔倍数"（1/2/3 倍）决定 L1/L2/L3，但打点勤的模型（如平均每 11 步打点一次）比值永远在 1.0 左右，L2/L3 几乎不可能触发。现改为：每次提醒到期仍无打点即累计一次忽略，发出本条前已忽略 0/1/≥2 条分别注入 L1/L2/L3；连续忽略 ≥2 次时施加 tools.restrict 强制（开启 enableForceMark 时）。打点成功或跨 turn 归零。
+- **档位判定改为"连续忽略提醒次数"**：原实现按"距上次打点的间隔倍数"（1/2/3 倍）决定 L1/L2/L3，但打点勤的模型（如平均每 11 步打点一次）比值永远在 1.0 左右，L2/L3 几乎不可能触发。现改为：每次提醒到期仍无打点即累计一次忽略，发出本条前已忽略 0/1/≥2 条分别注入 L1/L2/L3；连续忽略 ≥2 次时进入强制档（开启 enableForceMark 时，当时的实现为 tools.restrict，已在 0.7.0 移除）。打点成功或跨 turn 归零。
 - **修复 `lastReminder=null` 基线 bug**：`subtodo_mark` 成功时原先把 `lastReminder` 置 null，下一次 pre-step 会误判为新 turn、把提醒基线归零，导致打点后紧接着 step 11/12、23/24 连发提醒。现改为推进到当前 (turn,step) 并同步归零 ignoredCount。
 - 配套更新 L2/L3 常量注释与设置项 hint 口径；新增状态机回归测试（档位升级、打点重置、跨 turn 重置）。
 
@@ -10,7 +15,7 @@
 
 - **周期性提醒默认间隔由 8 步改为 10 步**（`DEFAULT_SETTINGS.reminderEveryNSteps`）。
 - **新增三级递进提醒**：距上次打点达到 1/2/3 倍间隔时，分别注入「建议 / 加强 / 强制」三种文案（新增 `PERIODIC_REMINDER_TEXT_L2`、`PERIODIC_REMINDER_TEXT_L3`）。每档文案固定，不随步数拼接，保住 prompt 尾部 KV 缓存。
-- **新增强制打点状态机**：按会话记录 `lastMark`、`lastReminder`、`pinnedTurn`，三者均带 `(turn, step)`；turn 变化或 step 回退即从新 turn 重新计数，杜绝跨 turn 串味。距上次打点达到 3 倍间隔（连续忽略两次提醒）时，仿 billion-context 的 force-compress，用 `agent.ctx.get('tools').restrict({ allow: ['subtodo_mark'] })` 把本回合可用工具收窄为仅 `subtodo_mark`，直到打点成功；返回 disposer 存于 `forceReleases`，打点成功后释放，新 turn 首步清理残留（不依赖 idle，防 stop/hard kill 卡死）。若宿主不支持 `tools.restrict`，自动降级为纯提醒。
+- **新增强制打点状态机**：按会话记录 `lastMark`、`lastReminder`、`pinnedTurn`，三者均带 `(turn, step)`；turn 变化或 step 回退即从新 turn 重新计数，杜绝跨 turn 串味。距上次打点达到 3 倍间隔（连续忽略两次提醒）时，仿 billion-context 的 force-compress，用 `agent.ctx.get('tools').restrict({ allow: ['subtodo_mark'] })` 把本回合可用工具收窄为仅 `subtodo_mark`，直到打点成功；返回 disposer 存于 `forceReleases`，打点成功后释放，新 turn 首步清理残留（不依赖 idle，防 stop/hard kill 卡死）。若宿主不支持 `tools.restrict`，自动降级为纯提醒。（**注：该 tools.restrict 机制因缓存/死锁副作用已在 0.7.0 移除，此处仅记历史**）
 - **新增设置项 `enableForceMark`**（默认 `true`）：可在设置页关闭强制打点，仅保留递进提醒。
 - 验证：全量测试 35/35 通过（新增三级提醒、3 倍触发 restrict、打点释放、跨 turn 清残留与重新计步等用例）；独立 profile 3099 端口启动验证通过，插件正常加载、无 `Failed to load plugins`。
 

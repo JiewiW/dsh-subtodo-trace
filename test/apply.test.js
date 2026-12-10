@@ -213,52 +213,61 @@ test("apply: 三级提醒随未打点步数升级（L1→L2→L3），默认间�
 	}
 });
 
-test("apply: 3 倍间隔触发 tools.restrict 强制，打点成功后释放且同 turn 不重复", async () => {
+test("apply: 3 倍间隔注入 L3 强指令（纯提示层，零工具收窄），打点成功后归零", async () => {
 	const roots = tempRoots();
 	try {
-		const { ctx, listeners, tools, agent, restrictCalls, releaseFlags } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		const { ctx, listeners, tools, agent, restrictCalls } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
 		apply(ctx, roots);
 		const preStep = listeners.get("agent/pre-step")[0];
 		const session = { id: "force-session", append() {} };
 		const a = agent(session);
 		const decision = { kind: "enter", messages: [] };
 		const call = (step, turn = 1) => preStep({ agent: a, turn, step }, async () => decision);
+		const reminderOf = (d) => (d.messages ?? []).flatMap((m) => (m.content ?? []).map((b) => b.text ?? "")).join("\n");
 
 		for (let s = 1; s <= 29; s += 1) await call(s);
-		assert.equal(restrictCalls.length, 0, "step 30 之前不应强制");
-		await call(30);
-		assert.equal(restrictCalls.length, 1, "step 30（3 倍间隔）应触发一次强制");
-		assert.deepEqual(restrictCalls[0], { allow: ["subtodo_mark"] }, "工具集应收窄为仅 subtodo_mark");
+		const at30 = await call(30);
+		assert.match(reminderOf(at30), /强制打点/, "step 30（3 倍间隔）应注入 L3 强指令");
 
-		// 同一 turn 后续步骤不重复施加。
-		await call(31);
-		assert.equal(restrictCalls.length, 1, "同 turn 内不应重复强制");
+		// 0.7.0 核心：全程不调用 tools.restrict —— 工具集永不收窄。
+		assert.equal(restrictCalls.length, 0, "0.7.0 绝不调用 tools.restrict（缓存/死锁 bug 的根治）");
 
-		// 打点成功 → 立即释放 restrict。
+		// 打点成功 → 记一条打点，ignoredCount 归零（下一 interval 重新从 L1 起步）。
 		const tool = tools.get("subtodo_mark");
 		await tool.execute({ label: "强制打点测试", next: "恢复常规工作" }, { agent: a });
-		assert.equal(releaseFlags[0].released, true, "打点成功应释放工具收窄");
+		assert.equal(restrictCalls.length, 0, "打点也不会触发任何工具收窄");
 	} finally {
 		cleanup(roots);
 	}
 });
 
-test("apply: 新 turn 清理上一 turn 残留的强制（回归：user stop 不发 idle）", async () => {
+test("apply: 新 turn 重置强制档位，L3 不带进新 turn（回归：user stop 不发 idle）", async () => {
 	const roots = tempRoots();
 	try {
-		const { ctx, listeners, agent, releaseFlags } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
+		const { ctx, listeners, agent, restrictCalls } = makeCtx(roots.ledgerRoot, roots.settingsRoot);
 		apply(ctx, roots);
 		const preStep = listeners.get("agent/pre-step")[0];
 		const session = { id: "cross-turn-force", append() {} };
 		const a = agent(session);
 		const decision = { kind: "enter", messages: [] };
 		const call = (turn, step) => preStep({ agent: a, turn, step }, async () => decision);
+		const reminderOf = (d) => (d.messages ?? []).flatMap((m) => (m.content ?? []).map((b) => b.text ?? "")).join("\n");
 
-		for (let s = 1; s <= 30; s += 1) await call(1, s);
-		assert.equal(releaseFlags.length, 1, "turn1 step30 应施加一次强制");
-		// 新 turn 首步（step 1）：turn 变化 → 清残留，不把强制带进新 turn。
+		// turn1 连续忽略到 step30 → L3 强指令。
+		let turn1L3 = "";
+		for (let s = 1; s <= 30; s += 1) {
+			const d = await call(1, s);
+			if (s === 30) turn1L3 = reminderOf(d);
+		}
+		assert.match(turn1L3, /强制打点/, "turn1 step30 应为 L3");
+
+		// 新 turn 首步（step 1）：turn 变化 → ignoredCount 归零，不把 L3 带进新 turn。
 		await call(2, 1);
-		assert.equal(releaseFlags[0].released, true, "新 turn 首步应释放上一 turn 的残留强制");
+		// 新 turn 第一次到期提醒（step10）应回退到 L1，而非继承 L3。
+		const at10 = await call(2, 10);
+		assert.doesNotMatch(reminderOf(at10), /强制打点/, "新 turn 的首次提醒不应是 L3");
+		assert.match(reminderOf(at10), /打点提醒/, "新 turn 从普通提醒重起步");
+		assert.equal(restrictCalls.length, 0, "全程无工具收窄");
 	} finally {
 		cleanup(roots);
 	}
