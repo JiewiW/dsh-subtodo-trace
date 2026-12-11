@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.1
+
+- **注入帧对齐 billion-context `source.form` 规范**：`agent/pre-step` 的两处 `createUserMessage`（当前承诺、周期提醒）原先声明 `form: "notice"`——不在 `all` / `latest` / `protected` 三值内，会被压缩引擎按 `protected` 处理，成为不可压屏障并切碎可压段。现改为显式 `form: "all"`：承诺帧只用一次、内容来自模型自己上一步的 `subtodo_mark` 入参，可重建；提醒每 N 步重发。压掉旧帧零信息损失。
+- 配套：`test/apply.test.js` 的承诺注入与周期提醒用例新增 `source.form === "all"` 断言；全量测试 38/38 通过。
+
 ## v0.7.0
 
 - **强制打点改为纯提示层，彻底移除 `tools.restrict`**：原 L3 强制档通过 `tools.restrict({allow:['subtodo_mark']})` 把工具集收窄为仅 `subtodo_mark`，实测三个副作用——① 破坏 prompt 前缀缓存（工具列表变更触发系统提示重注入）；② compaction 失败时 disposer 不释放，工具被永久卡死；③ 与 billion-context 的同类 restrict 相交成死锁。现改为：L3 本身就是一条恒定强指令文本（不嵌动态步数，尾部 KV 可复用），明确要求模型立即打点、不得用其他工具或纯文本继续推进；`pinnedTurn` 退化为纯状态标记（仅用于跨 turn 基线重置），不再隐藏任何工具。`enableForceMark` 设置名保留（兼容既有配置），注释与 hint 改为提示层语义。
