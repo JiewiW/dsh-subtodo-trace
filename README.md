@@ -1,6 +1,6 @@
 # dsh-subtodo-trace — 步骤轨迹
 
-[![version](https://img.shields.io/badge/version-0.7.1-blue.svg)](https://github.com/JiewiW/dsh-subtodo-trace/releases)
+[![version](https://img.shields.io/badge/version-0.7.2-blue.svg)](https://github.com/JiewiW/dsh-subtodo-trace/releases)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.0--rc.1-orange.svg)](https://github.com/JiewiW/dsh-subtodo-trace)
 

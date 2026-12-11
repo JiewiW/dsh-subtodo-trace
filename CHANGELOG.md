@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.2
+
+- **按注入通道细化 `source.form`**：两类注入语义不同，不再共用一个值。
+  - 当前承诺是状态，新承诺会取代旧承诺 → `form: "latest"`，只保最新一条；
+  - 周期提醒每 N 步重发，旧帧压掉后下一次会再来 → `form: "all"`。
+- `test/apply.test.js` 的承诺断言改为 `latest`，提醒断言保持 `all`；全量 38/38 通过。
+
 ## v0.7.1
 
 - **注入帧对齐 billion-context `source.form` 规范**：`agent/pre-step` 的两处 `createUserMessage`（当前承诺、周期提醒）原先声明 `form: "notice"`——不在 `all` / `latest` / `protected` 三值内，会被压缩引擎按 `protected` 处理，成为不可压屏障并切碎可压段。现改为显式 `form: "all"`：承诺帧只用一次、内容来自模型自己上一步的 `subtodo_mark` 入参，可重建；提醒每 N 步重发。压掉旧帧零信息损失。

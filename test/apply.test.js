@@ -166,7 +166,7 @@ test("apply: pre-step 注入 next 承诺一次后即删", async () => {
 		const first = await preStep(payload, async () => baseDecision);
 		assert.equal(first.messages.length, 1, "第一次应注入承诺");
 		assert.match(JSON.stringify(first.messages[0].content), /承诺 X/);
-		assert.equal(first.messages[0].source?.form, "all", "承诺注入须声明 form=all（billion-context 规范）");
+		assert.equal(first.messages[0].source?.form, "latest", "承诺注入须声明 form=latest（billion-context 规范）");
 
 		const second = await preStep(payload, async () => baseDecision);
 		assert.equal(second.messages.length, 0, "第二次不应再注入（用后即删）");
