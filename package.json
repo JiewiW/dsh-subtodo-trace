@@ -1,8 +1,14 @@
 {
   "name": "dsh-subtodo-trace",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "步骤轨迹：机械事实流 + 模型在子任务边界主动打点（subtodo_mark，带 next 承诺），右侧栏标签页呈现。",
-  "keywords": ["dsh", "deepseek-harness", "dsh-plugin", "trace", "subtask"],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "trace",
+    "subtask"
+  ],
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -27,7 +33,9 @@
     },
     "client": {
       "platform": "web",
-      "inject": ["@deepseek-ai/dsh-client-ui-slots"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
     }
   },
   "peerDependencies": {

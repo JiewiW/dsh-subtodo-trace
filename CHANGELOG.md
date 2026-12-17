@@ -1,4 +1,8 @@
 # Changelog
+## v0.7.3
+
+- 文档：全文把旧名 `billion-context` 统一为 `dsh-proactive-compaction`（该插件已更名，旧名会把读者引向原作者仓库）。仅注释/文档/测试断言改动，无行为变化。
+
 
 ## v0.7.2
 
